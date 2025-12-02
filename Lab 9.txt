@@ -1,0 +1,197 @@
+PRACTICA 1
+
+#Creamos el archivo del repositorio de Webmin
+
+sudo tee /etc/yum.repos.d/webmin.repo << EOF
+[Webmin]
+name=Webmin Distribution Neutral
+baseurl=https://download.webmin.com/download/yum
+enabled=1
+gpgcheck=1
+gpgkey=https://download.webmin.com/jcameron-key.asc
+EOF
+
+#Instalamos webmin
+
+sudo dnf install webmin -y
+
+#Activamos el servicio de webmin
+
+sudo systemctl enable --now webmin
+
+#Habilitamos el puerto 10000 en el firewall
+
+sudo firewall-cmd --permanent --add-port=10000/tcp
+sudo firewall-cmd --reload
+
+#Entrar a webmin
+
+https://192.168.10.16:10000
+
+PRACTICA 2
+
+#Crear llaves de SSH en nuestro servidor
+
+ssh-keygen -t rsa -b 4096 -f ~/.ssh/do_key
+
+#Utilizamos el siguiente comando para ver la lleve publica que ira a DigitalOcean
+
+cat ~/.ssh/do_key.pub
+
+#Crear tu SSH Key en DigitalOcean
+
+Entramos digitalocean
+
+Vamos: Settings → Security → SSH Keys
+
+Clic en "Add SSH Key"
+
+Pega tu llave pública (do_key.pub)
+
+ y le ponemos un nombre
+
+#Ahora vamos a instalar Terraform
+
+sudo dnf install -y yum-utils
+sudo yum-config-manager --add-repo https://rpm.releases.hashicorp.com/RHEL/hashicorp.repo
+sudo dnf install -y terraform
+
+terraform -version
+
+#Creamos la carpeta y el archivo de configuracion de terraform
+
+mkdir terraform-do
+cd terraform-do
+
+  sudo nano main.tf
+
+>
+   terraform {
+     required_providers {
+       digitalocean = {
+         source  = "digitalocean/digitalocean"
+         version = "~> 2.0"
+       }
+     }
+   }
+   provider "digitalocean" {
+     token = var.do_token
+   }
+   variable "do_token" {}
+
+#Crear archivo de variables para el token
+sudo nano terraform.tfvars
+
+#Escribe tu token:
+do_token = "TU_TOKEN_DE_DIGITALOCEAN (API)"
+
+#Inicializar Terraform
+sudo terraform init
+
+#Crear la configuración del Droplet
+sudo nano main.tf
+
+#Añade al final:
+   resource "digitalocean_droplet" "os3vm" {
+     image    = "ubuntu-22-04-x64"
+     name     = "OS3vm"
+     region   = "nyc1"
+     size     = "s-1vcpu-1gb"
+     ssh_keys = [ "TU_FINGERPRINT_DE_LA_LLAVE" ] (Esta en Digital SSH)
+   }
+
+
+#Validar configuración
+sudo terraform validate
+
+#Desplegar la máquina virtual
+sudo terraform apply
+
+#Validar la VM en el portal de DigitalOcean.
+
+#Por SSH (Reemplaza DIRECCION_IP con la IP pública del droplet)
+   ssh root@DIRECCION_IP
+
+PRACTICA 3
+
+#Instalar Ansible en nuestro servido
+
+sudo dnf install epel-release -y
+sudo dnf install ansible -y
+sudo pip3 install pywinrm        
+#Si no tienes pip3, instálalo con: 
+sudo dnf install python3-pip -y
+
+ansible --version
+
+#Crear usuario 'ansible' en ambas máquinas cliente.
+
+#En la maquina de Linux (DigitalOcean)
+sudo useradd -m ansible
+sudo passwd ansible
+sudo usermod -aG wheel ansible
+#Permitir sudo sin contraseña (opcional):
+echo 'ansible ALL=(ALL) NOPASSWD:ALL' | sudo tee /etc/sudoers.d/ansible
+
+
+#En nuestro servidor RHEL, ejecutamos:
+cat ~/.ssh/nueva_llave.pub
+
+#Copiamos las llaves
+
+ssh-copy-id ansible@IP_DEL_CLIENTE_LINUX (En DigitalOcean)
+#(Reemplaza IP_DEL_CLIENTE_LINUX por la IP de la máquina de DigitalOcean)
+
+#Si da acceso denegado, creamos el directorio en donde se almacenará la llave pública (En la maquina de DigitalOcean):
+
+sudo mkdir -p /home/ansible/.ssh
+vi /home/ansible/.ssh/authorized_keys 
+
+sudo chown -R ansible:ansible /home/ansible/.ssh
+sudo chmod 700 /home/ansible/.ssh
+sudo chmod 600 /home/ansible/.ssh/authorized_keys
+
+#Verificamos que el servicio SSH permita autenticación por clave 
+vi /etc/ssh/sshd_config
+PubkeyAuthentication yes
+PasswordAuthentication yes
+
+#Luego, reiniciamos el servicio SSH:
+sudo systemctl restart sshd
+
+#Abrir PowerShell como administrador. (En nuestra maquina de Windows)
+#Ejecutar:
+
+winrm quickconfig
+winrm set winrm/config/service/auth '@{Basic="true"}'
+winrm set winrm/config/service '@{AllowUnencrypted="true"}'
+winrm set winrm/config/listener?Address=*+Transport=HTTP '@{Port="5985"}'
+
+Set-Item -Path WSMan:\localhost\Service\AllowUnencrypted -Value $true
+Set-Item -Path WSMan:\localhost\Service\Auth\Basic -Value $true
+
+#Entonces aquí creamos el inventario de Ansible en el servidor Red Hat
+#Editar el archivo de inventario:
+
+sudo nano /etc/ansible/hosts
+
+#Ejemplo de contenido:
+
+[linux]
+cliente1 ansible_host=IP_DEL_CLIENTE_LINUX ansible_user=ansible ansible_ssh_private_key_file=~/.ssh/nueva_llave ansible_become=true ansible_become_method=sudo
+
+[windows]
+192.168.10.14 ansible_password=12345
+
+[windows:vars]
+ansible_connection=winrm
+ansible_port=5985
+ansible_winrm_transport=basic
+ansible_winrm_server_cert_validation=ignore
+ansible_user=DESKTOP-BAHT40N\\Martinez
+
+#Reemplazar IP y contraseña según corresponda.
+
+#Probar conectividad con módulo ping
+ansible linux -m ping
+ansible win -m win_ping
